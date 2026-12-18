@@ -1,0 +1,8 @@
+{
+  "about": "Models that passed the Kaarya benchmark (item 395). kaarya models marks them 'tested with Kaarya'. Add an id only after it passes the benchmark.",
+  "updated": "2026-12-15",
+  "models": {
+    "openrouter": [],
+    "vercel": []
+  }
+}

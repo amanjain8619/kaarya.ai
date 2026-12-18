@@ -1,0 +1,5 @@
+# Windows scripts keep their CRLF line endings exactly as stored,
+# in a clone and in GitHub's zip download alike.
+*.cmd -text
+*.ps1 -text
+*.bat -text
