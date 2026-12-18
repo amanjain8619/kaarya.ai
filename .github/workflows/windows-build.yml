@@ -1,0 +1,20 @@
+# Builds the Windows client on every push, the same way Install.cmd does.
+# The safety tests that drive a real desktop run on the user's own PC
+# (Install.cmd); here it is the build and the tests that need no desktop.
+name: Windows build
+on:
+  push:
+    branches: [main]
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  client:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v4
+      - run: rustup update stable --no-self-update && rustup default stable
+      - name: Build the client
+        run: cargo build --release --locked --manifest-path clients/Cargo.toml -p kaarya-windows --bins
+      - name: Tests that need no desktop
+        run: cargo test --locked --manifest-path clients/Cargo.toml -p kaarya-client-core
