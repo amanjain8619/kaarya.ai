@@ -32,8 +32,16 @@ if (-not ((Test-Path $TestsOk) -and ((Get-Content $TestsOk -TotalCount 1) -eq $f
 }
 $env:ANTHROPIC_API_KEY = Read-Key 'anthropic'
 $env:GEMINI_API_KEY = Read-Key 'gemini'
-if (-not ($env:ANTHROPIC_API_KEY -and $env:GEMINI_API_KEY)) {
-    Say 'An API key is missing. Double-click Set-Keys.cmd and add both keys.' 'Red'; exit 1
+$missingKeys = @()
+foreach ($k in @(@('anthropic', 'Anthropic', $env:ANTHROPIC_API_KEY), @('gemini', 'Gemini', $env:GEMINI_API_KEY))) {
+    if ($k[2]) { continue }
+    if (Test-Path (Key-File $k[0])) { $missingKeys += ($k[1] + ' (saved, but it cannot be read: save it again)') }
+    else { $missingKeys += ($k[1] + ' (not saved)') }
+}
+if ($missingKeys.Count -gt 0) {
+    Say ('API key missing: ' + ($missingKeys -join '; ')) 'Red'
+    Say 'Double-click Set-Keys.cmd and paste the key again.' 'Red'
+    exit 1
 }
 
 # An earlier Kaarya still open? End its client (only Kaarya's own program).

@@ -77,7 +77,8 @@ function Read-Key([string]$name) {
     $f = Key-File $name
     if (-not (Test-Path $f)) { return $null }
     try {
-        $secure = Get-Content $f -Raw | ConvertTo-SecureString
+        # The file ends with a line break, which ConvertTo-SecureString refuses: trim it.
+        $secure = (Get-Content $f -Raw).Trim() | ConvertTo-SecureString
         $ptr = [Runtime.InteropServices.Marshal]::SecureStringToBSTR($secure)
         try { return [Runtime.InteropServices.Marshal]::PtrToStringBSTR($ptr) }
         finally { [Runtime.InteropServices.Marshal]::ZeroFreeBSTR($ptr) }
