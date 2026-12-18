@@ -88,13 +88,19 @@ GUIDES: tuple[Guide, ...] = (
         "=SEQUENCE(10) writes 1 to 10 down from that cell and =SEQUENCE(10,1,10,-1) writes 10 down to 1 (Excel "
         "2021 and 365; in older Excel type each number with press down after it). The usual ones: =SUM(B2:B9), "
         '=AVERAGE(B2:B9), =MAX(B2:B9), =COUNT(B2:B9), =COUNTIF(A2:A99,"Paid"), =SUMIF(A2:A99,"Paid",B2:B99), '
-        '=IF(B2>=50,"Pass","Fail"), =XLOOKUP(E2,A2:A99,B2:B99) (older Excel: =VLOOKUP(E2,A2:B99,2,FALSE)), '
+        '=IF(B2>=50,"Pass","Fail"), =XLOOKUP(E2,$A$2:$A$99,$B$2:$B$99) (older Excel: =VLOOKUP(E2,$A$2:$B$99,2,FALSE)), '
         '=ROUND(B2,2), =B2*18%, =TODAY(), =TEXT(A2,"dd-mmm-yyyy"), =A2&" "&B2. Read the real cell addresses '
-        "off the screenshot (the column letters and row numbers), never guess them. To repeat a formula down a "
-        "column: click its cell, press shift+down once for every further row (nine times for ten rows), then "
-        "press ctrl+d, all in the same reply as the formula. If you change the formula afterwards, fill it down "
-        "again, so the whole column has one formula, and say in done which formula is there now. A cell that shows ##### is only "
-        "too narrow; one that shows #NAME?, #REF! or #VALUE! has a wrong formula: press f2 and correct it.",
+        "off the screenshot (the column letters and row numbers), never guess them. A formula for a whole "
+        "column is written ONCE for all its rows, in one reply: click the first cell, press shift+down once for "
+        "every further row (19 times for rows 2 to 21), type the formula for the first row and press ctrl+enter, "
+        "which enters it into every selected cell. In that formula every range that must not move is absolute, "
+        "with $ (=XLOOKUP(B2,$C$2:$C$21,$B$2:$B$21)); only the first row's own cells stay relative (B2). A lookup "
+        "has three parts: the value to find (this row's cell), the range to search, the range to return from; "
+        "when the user does not say which column to return, return the column next to the one searched, and say "
+        "so in done. Before done, click the first and the last cell of the column and read their formulas in the "
+        "formula bar. If the result is still wrong after two tries, stop: say in done what is wrong and which "
+        "formula you would use, instead of trying again and again. A cell that shows ##### is only too narrow; "
+        "one that shows #NAME?, #REF! or #VALUE! has a wrong formula, and #N/A means the value was not found.",
         programs=("excel",),
         asked=("excel", "spreadsheet", "xlsx"),
     ),

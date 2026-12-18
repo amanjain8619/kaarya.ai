@@ -71,7 +71,7 @@ def test_every_key_in_a_guide_is_one_the_planner_can_press():
     import re
 
     for g in windows_apps.GUIDES:
-        assert 100 < len(g.text) < 3200, g.name
+        assert 100 < len(g.text) < 3600, g.name
         assert g.programs or g.sites
         for key in re.findall(r"(?<![\w/.])((?:ctrl|alt|shift|win)\+[a-z0-9+\[\];=,.\\-]+)", g.text):
             while key[-1] in ".,;" and key[-2] != "+":
@@ -84,8 +84,8 @@ def test_excel_formulas_and_the_sensitive_apps_are_spelled_out():
     excel = next(g for g in windows_apps.GUIDES if g.name == "Excel").text
     for formula in (
         "=SUM(B2:B9)",
-        "=XLOOKUP(E2,A2:A99,B2:B99)",
-        "=VLOOKUP(E2,A2:B99,2,FALSE)",
+        "=XLOOKUP(E2,$A$2:$A$99,$B$2:$B$99)",
+        "=VLOOKUP(E2,$A$2:$B$99,2,FALSE)",
         '=IF(B2>=50,"Pass","Fail")',
     ):
         assert formula in excel
@@ -94,7 +94,13 @@ def test_excel_formulas_and_the_sensitive_apps_are_spelled_out():
     assert "do not use press return" in excel and "entered with press tab" in excel
     # Seen on a real PC: it typed half, started over, cleared the cells with Delete (which asks the
     # user) and left the first cell of a column with another formula than the rest.
-    for words in ("replaces what was in it", "once for every further row", "the whole column has one formula"):
+    for words in (
+        "replaces what was in it",
+        "once for every further row",
+        "press ctrl+enter",
+        "$C$2:$C$21",
+        "after two tries, stop",
+    ):
         assert words in excel, words
     text = {g.name: g.text for g in windows_apps.GUIDES}
     assert "only when they asked" in text["WhatsApp"] and "the user is asked first" in text["Gmail"]

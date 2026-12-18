@@ -18,7 +18,7 @@
 //! none of those patterns). One action is chosen in `uia::plan_act`; never a
 //! password field.
 
-use std::sync::mpsc::{Receiver, Sender, channel};
+use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::time::{Duration, Instant};
 
 use kaarya_client_core::backend::{Accessibility, AxAction, Focused};
@@ -35,7 +35,7 @@ use windows::Win32::UI::Accessibility::{
     UIA_ProcessIdPropertyId, UIA_SelectionItemPatternId, UIA_TogglePatternId, UIA_ValuePatternId,
 };
 use windows::Win32::UI::WindowsAndMessaging::GetForegroundWindow;
-use windows::core::BSTR;
+use windows::core::{BSTR, Interface};
 
 use super::probe;
 use crate::uia::{self, Patterns, UiaAct, UiaElement, property};
@@ -71,6 +71,16 @@ const FRONT_WAIT: Duration = Duration::from_millis(1200);
 /// client crawl. Seen on a real PC with Excel.
 const FOCUS_WAIT: Duration = Duration::from_millis(400);
 
+/// Each call a reader thread makes into another app gives up after this
+/// (UI Automation's own timeout), so a reader is never stuck for good.
+const READ_TIMEOUT_MS: u32 = 1500;
+/// A reader whose last read has not come back after this is left to finish
+/// on its own, and a new one takes its place. Seen on a real PC: one read of
+/// a large Excel sheet never came back, and every later read and every focus
+/// report waited behind it, so no button names were listed and each Enter
+/// and each typed line in Word asked the user first.
+const READER_STUCK: Duration = Duration::from_secs(4);
+
 type FrontRead = Result<Option<(TargetBinding, Vec<AxNode>)>, String>;
 
 /// What the session asks the reader thread, and what comes back.
@@ -84,14 +94,18 @@ enum Answer {
     Focus(Option<Focused>),
 }
 
-/// The thread that reads other apps (the front window's controls, the
-/// focused element), and the session's end of it. The thread has its own UIA
-/// client; when an app never answers, only that thread waits.
+/// A thread that reads other apps, and the session's end of it. The session
+/// has two: one for the front window's controls and one for the focused
+/// element, so a slow tree read never holds up a focus report. Each thread
+/// has its own UIA client with short timeouts; when an app never answers,
+/// only that thread waits, and after READER_STUCK a new thread replaces it.
 struct FrontReader {
     jobs: Sender<Job>,
     done: Receiver<Answer>,
-    /// A read has not come back: nothing more is asked until it does.
-    busy: bool,
+    /// When the read that has not come back was asked: nothing more is asked until it does.
+    busy: Option<Instant>,
+    /// The thread is gone (it could not start, or it ended).
+    dead: bool,
 }
 
 impl FrontReader {
@@ -107,6 +121,7 @@ impl FrontReader {
                 let Ok(mut ax) = WinAx::new() else {
                     return;
                 };
+                ax.read_timeouts(READ_TIMEOUT_MS);
                 let _ = up.send(());
                 while let Ok(job) = todo.recv() {
                     let read = match job {
@@ -120,36 +135,55 @@ impl FrontReader {
             });
         // Its UIA client is made before the first question is timed (it
         // asks no app anything); a thread that could not start answers nothing.
-        let _ = ready.recv_timeout(Duration::from_secs(3));
+        let dead = ready.recv_timeout(Duration::from_secs(3)).is_err();
         FrontReader {
             jobs,
             done,
-            busy: false,
+            busy: None,
+            dead,
         }
+    }
+
+    /// Gone, or inside a read that has not come back for READER_STUCK.
+    fn stuck(&self) -> bool {
+        self.dead || self.busy.is_some_and(|since| since.elapsed() > READER_STUCK)
     }
 
     /// The reader's answer to `job`, or None when it is not back within
     /// `wait` (or is still inside an earlier read: the app does not answer).
     fn ask(&mut self, job: Job, wait: Duration) -> Option<Answer> {
-        if self.busy {
+        if self.busy.is_some() {
             // An answer that came too late is thrown away: the screen has moved on.
-            if self.done.try_recv().is_err() {
-                return None;
+            match self.done.try_recv() {
+                Ok(_) => self.busy = None,
+                Err(TryRecvError::Empty) => return None,
+                Err(TryRecvError::Disconnected) => {
+                    self.dead = true;
+                    return None;
+                }
             }
-            self.busy = false;
         }
         if self.jobs.send(job).is_err() {
+            self.dead = true;
             return None;
         }
         match self.done.recv_timeout(wait) {
             Ok(read) => Some(read),
             Err(_) => {
-                self.busy = true;
+                self.busy = Some(Instant::now());
                 None
             }
         }
     }
 }
+/// The reader in `slot`, started now if there is none or if the one there is stuck.
+fn reader(slot: &mut Option<FrontReader>) -> &mut FrontReader {
+    if slot.as_ref().is_some_and(FrontReader::stuck) {
+        *slot = None; // its thread ends by itself once its read returns
+    }
+    slot.get_or_insert_with(FrontReader::start)
+}
+
 /// Bounds of a focus read: each UIA call to a hung app gives up after
 /// FOCUS_TIMEOUT_MS, and the walk stops after FOCUS_BUDGET.
 const FOCUS_TIMEOUT_MS: u32 = 300;
@@ -163,10 +197,14 @@ fn err(what: &'static str) -> impl Fn(windows::core::Error) -> String {
 
 pub struct WinAx {
     uia: IUIAutomation,
+    /// The same client when Windows has the newer interface: only it has timeouts.
+    uia2: Option<IUIAutomation2>,
     /// When the tree read that is running has to be over.
     deadline: Option<Instant>,
-    /// The front window is read on a thread of its own (started at the first read).
+    /// The front window's controls are read on a thread of its own (started at the first read).
     front: Option<FrontReader>,
+    /// And the focused element on another one.
+    focuser: Option<FrontReader>,
     /// For focus reports only: short connection and transaction timeouts.
     focus_uia: Option<IUIAutomation2>,
     cache: IUIAutomationCacheRequest,
@@ -179,8 +217,12 @@ impl WinAx {
     pub fn new() -> Result<WinAx, String> {
         // SAFETY: COM is initialized (MTA) by win::init.
         unsafe {
-            let uia: IUIAutomation =
-                CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).map_err(err("CUIAutomation"))?;
+            // The newer client when Windows has it (Windows 8 and later): only it has timeouts.
+            let uia2 = CoCreateInstance::<_, IUIAutomation2>(&CUIAutomation8, None, CLSCTX_INPROC_SERVER).ok();
+            let uia: IUIAutomation = match uia2.as_ref().and_then(|u| u.cast::<IUIAutomation>().ok()) {
+                Some(u) => u,
+                None => CoCreateInstance(&CUIAutomation, None, CLSCTX_INPROC_SERVER).map_err(err("CUIAutomation"))?,
+            };
             let cache = uia.CreateCacheRequest().map_err(err("cache request"))?;
             for id in property::CACHED {
                 cache.AddProperty(UIA_PROPERTY_ID(id)).map_err(err("cache property"))?;
@@ -199,8 +241,10 @@ impl WinAx {
                 });
             Ok(WinAx {
                 uia,
+                uia2,
                 deadline: None,
                 front: None,
+                focuser: None,
                 focus_uia,
                 cache,
                 store: Vec::new(),
@@ -263,6 +307,17 @@ impl WinAx {
 
     fn in_time(&self) -> bool {
         self.deadline.is_none_or(|d| Instant::now() < d)
+    }
+
+    /// Short UIA timeouts for every call this client makes (a reader thread's own client).
+    fn read_timeouts(&self, ms: u32) {
+        if let Some(u) = &self.uia2 {
+            // SAFETY: plain setters on this thread's own UIA client.
+            unsafe {
+                let _ = u.SetConnectionTimeout(ms);
+                let _ = u.SetTransactionTimeout(ms);
+            }
+        }
     }
 
     /// A tree read starts (`reading`) or is over: its time budget.
@@ -466,11 +521,7 @@ impl Accessibility for WinAx {
     fn focus(&mut self, target: Option<TargetBinding>) -> Option<Focused> {
         // On the reader's thread: an app that does not answer costs FOCUS_WAIT
         // once, and no report (the gate then asks before a Return).
-        match self
-            .front
-            .get_or_insert_with(FrontReader::start)
-            .ask(Job::Focus(target), FOCUS_WAIT)
-        {
+        match reader(&mut self.focuser).ask(Job::Focus(target), FOCUS_WAIT) {
             Some(Answer::Focus(focused)) => focused,
             _ => None,
         }
@@ -491,11 +542,7 @@ impl Accessibility for WinAx {
     ) -> Result<Option<(TargetBinding, Vec<AxNode>)>, String> {
         // On the reader's thread, never on the session's: an app that does
         // not answer costs FRONT_WAIT once and then nothing.
-        match self
-            .front
-            .get_or_insert_with(FrontReader::start)
-            .ask(Job::Front(region, frame), FRONT_WAIT)
-        {
+        match reader(&mut self.front).ask(Job::Front(region, frame), FRONT_WAIT) {
             Some(Answer::Front(read)) => read,
             _ => Ok(None),
         }
