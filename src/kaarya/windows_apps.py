@@ -91,9 +91,10 @@ GUIDES: tuple[Guide, ...] = (
         '=IF(B2>=50,"Pass","Fail"), =XLOOKUP(E2,$A$2:$A$99,$B$2:$B$99) (older Excel: =VLOOKUP(E2,$A$2:$B$99,2,FALSE)), '
         '=ROUND(B2,2), =B2*18%, =TODAY(), =TEXT(A2,"dd-mmm-yyyy"), =A2&" "&B2. Read the real cell addresses '
         "off the screenshot (the column letters and row numbers), never guess them. A formula for a whole "
-        "column is written ONCE for all its rows, in one reply: click the first cell, press shift+down once for "
-        "every further row (19 times for rows 2 to 21), type the formula for the first row and press ctrl+enter, "
-        "which enters it into every selected cell. In that formula every range that must not move is absolute, "
+        "column is written ONCE, in one reply: click the first cell, type the formula for the first row, press "
+        "return, click the first cell again, press shift+down once for every further row (19 times for rows 2 to "
+        "21) and press ctrl+d, which copies it down into every selected cell (ctrl+enter would ask the user first). "
+        "In that formula every range that must not move is absolute, "
         "with $ (=XLOOKUP(B2,$C$2:$C$21,$B$2:$B$21)); only the first row's own cells stay relative (B2). A lookup "
         "has three parts: the value to find (this row's cell), the range to search, the range to return from; "
         "when the user does not say which column to return, return the column next to the one searched, and say "
@@ -278,7 +279,7 @@ GUIDES: tuple[Guide, ...] = (
         "value, then press tab to go right or press down to go down; a formula starts with = and is entered with "
         'press tab (=SUM(B2:B9), =SEQUENCE(10), =IF(B2>=50,"Pass","Fail"), =VLOOKUP(E2,A2:B99,2,FALSE)). '
         "ctrl+space selects the column, shift+space the row, ctrl+a everything; ctrl+d fills down, ctrl+r fills "
-        "right, ctrl+enter fills the selected range with what was typed; ctrl+f find, ctrl+h find and replace, "
+        "right (the selected range from its top or left cell); ctrl+f find, ctrl+h find and replace, "
         "ctrl+z undo. alt+/ is the search of all menus (type insert row, freeze, chart, filter, sort, download "
         "and press return): use it instead of hunting through menus. ctrl+/ lists every shortcut. Everything is "
         "saved by itself. Sharing is the Share button at the top right: only when the user asked, and they are "

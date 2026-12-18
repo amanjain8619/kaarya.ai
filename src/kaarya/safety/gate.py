@@ -125,7 +125,24 @@ WINDOWS_SEND_COMBOS = [{"control", "return"}, {"option", "s"}]
 # element (the table element of the last `focus #N` / `type #N`, and the
 # client's `ax_focus` report).
 FOCUS_KEYS = {"return", "space"}
+# A chat app's message box (WhatsApp and Teams "Type a message", Telegram
+# "Write a message...", Slack "Message #general", Discord "Message @sam"):
+# Return there sends. The task may not say "send" ("tell Rahul I am
+# coming"), so the box itself makes Return ask. An email body named just
+# "Message" is not one (Return there is a new line).
+COMPOSER = re.compile(
+    r"\b(?:type|write|send|enter|start|compose)\s+(?:a\s+|your\s+)?(?:new\s+)?(?:message|reply|chat)\b"
+    r"|^\s*message\s+[#@\w]",
+    re.I,
+)
 SAFE_KEYS = {"up", "down", "left", "right", "tab", "escape", "pageup", "pagedown", "home", "end"}
+
+
+def presses_return(cmd: Command) -> bool:
+    """`press` or `hold` of Return, alone or in a chord."""
+    if cmd.verb == "press":
+        return "return" in cmd.args["keys"]
+    return cmd.verb == "hold" and cmd.args.get("key") == "return"
 
 
 def is_focus_key(cmd: Command) -> bool:
@@ -497,6 +514,10 @@ class SafetyGate:
         button backs out (Cancel, No)."""
         if under and risky(under):
             return f"target is {under}"
+        if presses_return(cmd):
+            for el in SafetyGate._elements(cmd, targets):
+                if any(COMPOSER.search(n) for n in element_names(el)):
+                    return f"Return sends from {element_describe(el)}"
         for el in SafetyGate._elements(cmd, targets):
             names = element_names(el)
             if any(risky(n) for n in names):

@@ -161,6 +161,33 @@ pub fn esc_twice(last: &mut Option<f64>, e: &UserEvent) -> bool {
     false
 }
 
+/// Holding a key down makes Windows send its key-down again and again (auto
+/// repeat), and a low-level hook sees each one as a new press. So holding
+/// Esc for half a second looked like Esc twice and ended the run. True for
+/// such a repeat of the user's Esc, which is then not an event at all.
+/// `down` is when the user's Esc last went down (None once it is let go).
+/// A repeat comes within REPEAT_S of the one before; a later press after a
+/// key-up the hook never saw (a secure desktop) is a real press again, so
+/// Esc twice can never be lost for good.
+pub fn esc_repeat(down: &mut Option<f64>, wparam: u32, vk: u32, extra: usize, t: f64) -> bool {
+    const REPEAT_S: f64 = 1.1;
+    if vk != VK_ESCAPE || extra as i64 == kaarya_client_core::safety::EVENT_TAG {
+        return false;
+    }
+    match wparam {
+        WM_KEYDOWN | WM_SYSKEYDOWN => {
+            let repeat = down.is_some_and(|d| t - d >= 0.0 && t - d <= REPEAT_S);
+            *down = Some(t);
+            repeat
+        }
+        WM_KEYUP | WM_SYSKEYUP => {
+            *down = None;
+            false
+        }
+        _ => false,
+    }
+}
+
 /// KBDLLHOOKSTRUCT fields to an event. `extra` is dwExtraInfo.
 pub fn keyboard(wparam: u32, vk: u32, extra: usize, t: f64) -> Option<UserEvent> {
     let kind = match wparam {
@@ -195,6 +222,27 @@ pub fn mouse(wparam: u32, extra: usize, t: f64) -> Option<UserEvent> {
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn holding_esc_is_one_press_and_a_double_tap_is_two() {
+        let own = kaarya_client_core::safety::EVENT_TAG as usize;
+        let mut down = None;
+        // Held: the first press counts, the auto-repeats do not.
+        assert!(!esc_repeat(&mut down, WM_KEYDOWN, VK_ESCAPE, 0, 0.0));
+        assert!(esc_repeat(&mut down, WM_KEYDOWN, VK_ESCAPE, 0, 0.5));
+        assert!(esc_repeat(&mut down, WM_KEYDOWN, VK_ESCAPE, 0, 0.53));
+        assert!(!esc_repeat(&mut down, WM_KEYUP, VK_ESCAPE, 0, 0.6));
+        // Tapped twice: both presses count.
+        assert!(!esc_repeat(&mut down, WM_KEYDOWN, VK_ESCAPE, 0, 1.0));
+        assert!(!esc_repeat(&mut down, WM_KEYUP, VK_ESCAPE, 0, 1.05));
+        assert!(!esc_repeat(&mut down, WM_KEYDOWN, VK_ESCAPE, 0, 1.2));
+        // A key-up that was never seen does not swallow a later press.
+        assert!(!esc_repeat(&mut down, WM_KEYDOWN, VK_ESCAPE, 0, 3.0));
+        // Other keys and the agent's own Esc are never touched.
+        assert!(!esc_repeat(&mut down, WM_KEYDOWN, 0x41, 0, 3.1));
+        assert!(!esc_repeat(&mut down, WM_KEYDOWN, VK_ESCAPE, own, 3.2));
+    }
+
     use super::*;
     use crate::keys::EXTRA_INFO;
     use kaarya_client_core::safety::{Decision, InputArbiter};

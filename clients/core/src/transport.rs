@@ -53,6 +53,9 @@ pub fn loopback_addr(url: &str) -> Result<SocketAddr, String> {
     Ok(addr)
 }
 
+/// How long one send may wait for the brain to take the bytes.
+const WRITE_TIMEOUT: Duration = Duration::from_secs(5);
+
 pub struct WsTransport {
     ws: WebSocket<TcpStream>,
 }
@@ -63,6 +66,12 @@ impl WsTransport {
         let stream = TcpStream::connect_timeout(&addr, timeout).map_err(|e| format!("cannot reach the brain: {e}"))?;
         stream.set_nodelay(true).ok();
         stream.set_read_timeout(Some(timeout)).map_err(|e| e.to_string())?;
+        // A brain that stops reading must not freeze the client inside a send
+        // (a full socket buffer blocks forever): the send fails, the run ends
+        // with a message.
+        stream
+            .set_write_timeout(Some(WRITE_TIMEOUT))
+            .map_err(|e| e.to_string())?;
         let (ws, _resp) = tungstenite::client::client(url, stream).map_err(|e| format!("handshake failed: {e}"))?;
         Ok(WsTransport { ws })
     }

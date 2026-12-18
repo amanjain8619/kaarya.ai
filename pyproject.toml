@@ -78,8 +78,7 @@ Issues = "https://github.com/amanjain8619/kaarya.ai/issues"
 # Live microphone input. Not needed for --voice-file.
 voice = ["sounddevice==0.5.6"]
 # On-device speech-to-text (audio/local_speech.py), about 121 MB. Not in the
-# default dependencies: Kaarya.dmg's brain ships with these pins (hashed in
-# scripts/brain-lock.txt) and install.sh adds them on Python 3.12 or 3.13.
+# default dependencies (pip install -e ".[local-stt]" adds them).
 # Nothing installs them at runtime. onnx-asr has the preprocessing and
 # decoding of each model family. 1.23.2 is the last ONNX Runtime with Intel
 # Mac wheels; it has wheels for Python up to 3.13.
@@ -114,8 +113,7 @@ kaarya = ["tested_models.json", "update_keys.json"]
 testpaths = ["tests"]
 addopts = "-q"
 
-# CI gate (make ci, docs in CONTRIBUTING.md). Ruff runs on every Python file in
-# the repo; files ignored by git are skipped.
+# Ruff runs on every Python file in the repo; files ignored by git are skipped.
 [tool.ruff]
 line-length = 120
 target-version = "py311"

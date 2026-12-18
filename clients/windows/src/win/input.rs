@@ -209,6 +209,17 @@ fn input(r: &Record) -> Option<INPUT> {
     })
 }
 
+/// Lets go of every modifier and mouse button that is down, with tagged
+/// key-up and button-up records. For the watchdog: it ends the process
+/// while the session (which knows what it holds) is not answering.
+pub fn let_go_stuck() {
+    // SAFETY: GetAsyncKeyState only reads key state.
+    let ups = keys::stuck_ups(&|vk| unsafe { GetAsyncKeyState(vk as i32) } < 0);
+    if !ups.is_empty() {
+        send(&ups);
+    }
+}
+
 /// One SendInput call; returns how many records Windows accepted.
 fn send(records: &[Record]) -> usize {
     let inputs: Vec<INPUT> = records.iter().filter_map(input).collect();
@@ -661,30 +672,57 @@ fn front_after_open(name: &str, before: HWND, known: &[isize]) -> Result<&'stati
 
 /// Start a shortcut or a registered app name, as the Start menu would. The
 /// shell wants a single-threaded apartment, so it runs on its own thread.
+/// It never shows Windows' own error box ("Windows cannot find ..."), and
+/// the session waits at most OPEN_WAIT for it: an app that asks for
+/// administrator rights waits for the user's answer to Windows' prompt, and
+/// the session must not wait with it.
 fn shell_open(what: &str) -> Result<&'static str, String> {
     use windows::Win32::System::Com::{COINIT_APARTMENTTHREADED, CoInitializeEx, CoUninitialize};
-    use windows::Win32::UI::Shell::ShellExecuteW;
+    use windows::Win32::UI::Shell::{SEE_MASK_FLAG_NO_UI, SEE_MASK_NOASYNC, SHELLEXECUTEINFOW, ShellExecuteExW};
     use windows::Win32::UI::WindowsAndMessaging::SW_SHOWNORMAL;
     use windows::core::{HSTRING, PCWSTR, w};
+    const OPEN_WAIT: Duration = Duration::from_secs(8);
+    if what.is_empty() {
+        return Err(launch::NOT_FOUND.into());
+    }
+    // Null-terminated: lpFile points into it for the whole call.
     let what = HSTRING::from(what);
-    let started = std::thread::spawn(move || {
-        // SAFETY: COM for this thread only, released before it ends; the call
-        // starts what the user's own Start menu or Run box would.
-        unsafe {
-            let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
-            let r = ShellExecuteW(None, w!("open"), &what, PCWSTR::null(), PCWSTR::null(), SW_SHOWNORMAL);
-            if com.is_ok() {
-                CoUninitialize();
-            }
-            // Above 32: started. Anything else is an error code (not found, no association...).
-            r.0 as isize > 32
+    let (done, started) = std::sync::mpsc::channel::<bool>();
+    let spawned = std::thread::Builder::new()
+        .name("kaarya-shell-open".into())
+        .spawn(move || {
+            // SAFETY: COM for this thread only, released before it ends; the
+            // call starts what the user's own Start menu or Run box would.
+            // `what` outlives the call; the struct is fully initialized.
+            let ok = unsafe {
+                let com = CoInitializeEx(None, COINIT_APARTMENTTHREADED);
+                let mut info = SHELLEXECUTEINFOW {
+                    cbSize: size_of::<SHELLEXECUTEINFOW>() as u32,
+                    fMask: SEE_MASK_FLAG_NO_UI | SEE_MASK_NOASYNC,
+                    lpVerb: w!("open"),
+                    lpFile: PCWSTR(what.as_ptr()),
+                    nShow: SW_SHOWNORMAL.0,
+                    ..Default::default()
+                };
+                let ok = ShellExecuteExW(&mut info).is_ok();
+                if com.is_ok() {
+                    CoUninitialize();
+                }
+                ok
+            };
+            let _ = done.send(ok);
+        });
+    if spawned.is_err() {
+        return Err(launch::NOT_FOUND.into());
+    }
+    match started.recv_timeout(OPEN_WAIT) {
+        Ok(true) => Ok("noop"),
+        Ok(false) | Err(std::sync::mpsc::RecvTimeoutError::Disconnected) => Err(launch::NOT_FOUND.into()),
+        // Still inside the shell: Windows is asking the user something (most
+        // often an administrator prompt). The next screenshot shows it.
+        Err(std::sync::mpsc::RecvTimeoutError::Timeout) => {
+            eprintln!("open: Windows is still asking the user about it; not waiting");
+            Ok("noop")
         }
-    })
-    .join()
-    .unwrap_or(false);
-    if started {
-        Ok("noop")
-    } else {
-        Err(launch::NOT_FOUND.into())
     }
 }

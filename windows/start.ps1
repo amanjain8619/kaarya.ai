@@ -72,7 +72,9 @@ $berr = Join-Path $LogDir 'brain-stderr.txt'
 $brainProc = Start-Process -FilePath $BrainExe -WorkingDirectory $Repo -NoNewWindow -PassThru `
     -RedirectStandardOutput $bout -RedirectStandardError $berr `
     -ArgumentList @('serve', '--provider', "anthropic:$Model", '--decider', 'local', '--stt', 'fake:search',
-                    '--port', "$Port", '--runs-dir', $RunsDir)
+                    '--port', "$Port", '--runs-dir', "`"$RunsDir`"")
+# (Start-Process joins the arguments with spaces and quotes none of them: a
+# user folder such as C:\Users\First Last would split the path in two.)
 # The brain has the keys now; this window does not need them any more.
 Remove-Item Env:ANTHROPIC_API_KEY, Env:GEMINI_API_KEY -ErrorAction SilentlyContinue
 $up = $false
@@ -106,6 +108,6 @@ Say ' screenshots go to Anthropic (Claude): close mail, banking and password win
 Say '==========================================================' 'Magenta'
 $liveArgs = "--live --brain $Brain --mode drive"
 if ($Speak) { $liveArgs += ' --speak' }
-$code = Run """$ClientExe"" $liveArgs"
-Stop-Brain
+# The brain is stopped however the client ends, Ctrl+C included.
+try { $code = Run """$ClientExe"" $liveArgs" } finally { Stop-Brain }
 if ($code -eq 0) { Say 'Kaarya stopped.' 'Green' } else { Say "Kaarya stopped (exit $code). Log: $script:Log" 'Yellow' }

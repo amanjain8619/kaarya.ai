@@ -44,7 +44,6 @@ def test_youtube_in_front_uses_its_own_keys(said, expected):
 @pytest.mark.parametrize(
     "said, expected",
     [
-        ("pause the music", ["press space"]),
         # Seen on a real PC: "full screen" pressed F11, which hid the browser's
         # tabs and address bar; the user meant as big as it goes, and said
         # "maximize" after it, twice.
@@ -85,6 +84,21 @@ def test_youtube_in_front_uses_its_own_keys(said, expected):
 )
 def test_common_requests_run_without_a_model(said, expected):
     assert lines(said, front="Untitled - Notepad (Notepad)") == expected
+
+
+def test_pause_presses_space_only_in_a_player():
+    """Found by review: "pause the music" pressed Space with Notepad or Word in
+    front, which types a space (and asks when the focus is unknown)."""
+    assert lines("pause the music", front="Spotify Premium (Spotify)") == ["press space"]
+    assert lines("pause the music", front="Lofi - YouTube - Brave (brave)") == ["press k"]
+    for front in ("Untitled - Notepad (Notepad)", "YouTube script.docx - Word (WINWORD)"):
+        assert lines("pause the music", front=front) is None, front
+
+
+def test_close_this_window_never_on_the_desktop():
+    """Alt+F4 with the desktop in front opens Shut Down Windows."""
+    assert lines("close this window", front="Program Manager (explorer)") is None
+    assert lines("close this window", front="Untitled - Notepad (Notepad)") == ["press alt+f4"]
 
 
 @pytest.mark.parametrize(

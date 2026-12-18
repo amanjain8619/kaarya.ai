@@ -111,8 +111,10 @@ they are never written into the Kaarya folder, shown or logged.
 | Change a job | Just say the correction ("no, the second one") |
 | Clear its drawings | Say "clear the drawings" |
 
-It always asks before anything risky: sending, deleting, paying, or pressing
-Enter when it cannot tell what has the keyboard.
+It asks before the risky steps it can recognise: sending (a Send button, Enter
+in a chat app's message box, Ctrl+Enter), deleting, paying, or pressing Enter
+when it cannot tell what has the keyboard. It is a safety net, not a
+guarantee: watch it, and press Esc twice to stop it at any moment.
 
 ## Privacy and safety
 
@@ -133,7 +135,7 @@ Download the new version (or `git pull` in the folder), then double-click
 
 ## Uninstall
 
-Delete the Kaarya folder, `C:\kaarya-build`, `%LOCALAPPDATA%\Kaarya` (keys
+Delete the Kaarya folder, `C:\kaarya-build-<your user name>`, `%LOCALAPPDATA%\Kaarya` (keys
 and logs) and the desktop shortcut.
 
 ## Troubleshooting
@@ -142,7 +144,7 @@ and logs) and the desktop shortcut.
   the mouse and keyboard during the tests.
 - **Nothing happens after you speak**: check the microphone is the Windows
   default input, then look at the newest log in `%LOCALAPPDATA%\Kaarya\logs`.
-- **"An API key is missing"**: double-click `Set-Keys.cmd`.
+- **"API key missing"**: double-click `Set-Keys.cmd`.
 - **"Port 8765 is in use"**: an earlier run is still open; close its window.
 - **It gets stuck**: press Esc twice. If the window does not respond, close
   it; `Start-Kaarya.cmd` ends any earlier run when it starts.

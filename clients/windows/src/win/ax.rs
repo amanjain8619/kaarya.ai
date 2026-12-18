@@ -18,6 +18,7 @@
 //! none of those patterns). One action is chosen in `uia::plan_act`; never a
 //! password field.
 
+use std::sync::atomic::{AtomicUsize, Ordering};
 use std::sync::mpsc::{Receiver, Sender, TryRecvError, channel};
 use std::time::{Duration, Instant};
 
@@ -30,7 +31,7 @@ use windows::Win32::UI::Accessibility::{
     IUIAutomationExpandCollapsePattern, IUIAutomationInvokePattern, IUIAutomationLegacyIAccessiblePattern,
     IUIAutomationSelectionItemPattern, IUIAutomationTogglePattern, IUIAutomationTreeWalker, IUIAutomationValuePattern,
     TreeScope_Subtree, UIA_AutomationIdPropertyId, UIA_BoundingRectanglePropertyId, UIA_ControlTypePropertyId,
-    UIA_ExpandCollapsePatternId, UIA_HelpTextPropertyId, UIA_InvokePatternId, UIA_IsEnabledPropertyId,
+    UIA_E_TIMEOUT, UIA_ExpandCollapsePatternId, UIA_HelpTextPropertyId, UIA_InvokePatternId, UIA_IsEnabledPropertyId,
     UIA_IsPasswordPropertyId, UIA_LegacyIAccessiblePatternId, UIA_NamePropertyId, UIA_PROPERTY_ID,
     UIA_ProcessIdPropertyId, UIA_SelectionItemPatternId, UIA_TogglePatternId, UIA_ValuePatternId,
 };
@@ -69,7 +70,7 @@ const FRONT_WAIT: Duration = Duration::from_millis(1200);
 /// The same for the focus report: the session asks before a Return and with
 /// every state report, so an app that does not answer it made the whole
 /// client crawl. Seen on a real PC with Excel.
-const FOCUS_WAIT: Duration = Duration::from_millis(400);
+const FOCUS_WAIT: Duration = Duration::from_millis(700);
 
 /// Each call a reader thread makes into another app gives up after this
 /// (UI Automation's own timeout), so a reader is never stuck for good.
@@ -80,6 +81,25 @@ const READ_TIMEOUT_MS: u32 = 1500;
 /// report waited behind it, so no button names were listed and each Enter
 /// and each typed line in Word asked the user first.
 const READER_STUCK: Duration = Duration::from_secs(4);
+/// At most this many reader threads at once, stuck ones included: each one
+/// still inside a read keeps asking the slow app, and more of them only
+/// slow it down further. Past it a stuck reader is kept (it answers nothing).
+const MAX_READERS: usize = 4;
+static LIVE_READERS: AtomicUsize = AtomicUsize::new(0);
+
+/// Counts a reader thread from its start until its end.
+struct Live;
+impl Live {
+    fn new() -> Live {
+        LIVE_READERS.fetch_add(1, Ordering::SeqCst);
+        Live
+    }
+}
+impl Drop for Live {
+    fn drop(&mut self) {
+        LIVE_READERS.fetch_sub(1, Ordering::SeqCst);
+    }
+}
 
 type FrontRead = Result<Option<(TargetBinding, Vec<AxNode>)>, String>;
 
@@ -113,9 +133,11 @@ impl FrontReader {
         let (jobs, todo) = channel::<Job>();
         let (answer, done) = channel::<Answer>();
         let (up, ready) = channel::<()>();
+        let live = Live::new(); // dropped with the closure if the thread cannot start
         let _ = std::thread::Builder::new()
             .name("kaarya-front-reader".into())
             .spawn(move || {
+                let _live = live;
                 // SAFETY: COM for this thread, in the same multithreaded apartment as the session.
                 let _ = unsafe { CoInitializeEx(None, COINIT_MULTITHREADED) };
                 let Ok(mut ax) = WinAx::new() else {
@@ -178,7 +200,10 @@ impl FrontReader {
 }
 /// The reader in `slot`, started now if there is none or if the one there is stuck.
 fn reader(slot: &mut Option<FrontReader>) -> &mut FrontReader {
-    if slot.as_ref().is_some_and(FrontReader::stuck) {
+    let replace = slot
+        .as_ref()
+        .is_some_and(|r| r.dead || (r.stuck() && LIVE_READERS.load(Ordering::SeqCst) < MAX_READERS));
+    if replace {
         *slot = None; // its thread ends by itself once its read returns
     }
     slot.get_or_insert_with(FrontReader::start)
@@ -187,7 +212,7 @@ fn reader(slot: &mut Option<FrontReader>) -> &mut FrontReader {
 /// Bounds of a focus read: each UIA call to a hung app gives up after
 /// FOCUS_TIMEOUT_MS, and the walk stops after FOCUS_BUDGET.
 const FOCUS_TIMEOUT_MS: u32 = 300;
-const FOCUS_BUDGET: Duration = Duration::from_millis(250);
+const FOCUS_BUDGET: Duration = Duration::from_millis(200);
 const FOCUS_ANCESTORS: usize = 12;
 const DIALOG_TEXTS: usize = 12;
 
@@ -239,7 +264,7 @@ impl WinAx {
                     u.SetConnectionTimeout(FOCUS_TIMEOUT_MS).is_ok()
                         && u.SetTransactionTimeout(FOCUS_TIMEOUT_MS).is_ok()
                 });
-            Ok(WinAx {
+            let ax = WinAx {
                 uia,
                 uia2,
                 deadline: None,
@@ -249,7 +274,11 @@ impl WinAx {
                 cache,
                 store: Vec::new(),
                 last: Vec::new(),
-            })
+            };
+            // Every call into another app gives up after READ_TIMEOUT_MS, on
+            // the session's own client too (Private mode reads and acts on it).
+            ax.read_timeouts(READ_TIMEOUT_MS);
+            Ok(ax)
         }
     }
 
@@ -599,6 +628,17 @@ impl Accessibility for WinAx {
                     .and_then(|p| p.SetValue(&BSTR::from(v.as_str()))),
             }
         }
+        // A press that opens a modal dialog (Save As, "Delete?") often does not
+        // return until the dialog closes: the timeout means it was sent, and
+        // saying it failed would make the brain press again.
+        .or_else(|e| {
+            if e.code().0 as u32 == UIA_E_TIMEOUT {
+                eprintln!("uia: the app did not confirm the {} in time (it was sent)", act.via());
+                Ok(())
+            } else {
+                Err(e)
+            }
+        })
         .map_err(err("act"))?;
         Ok(act.via())
     }

@@ -97,7 +97,7 @@ def test_excel_formulas_and_the_sensitive_apps_are_spelled_out():
     for words in (
         "replaces what was in it",
         "once for every further row",
-        "press ctrl+enter",
+        "press ctrl+d",
         "$C$2:$C$21",
         "after two tries, stop",
     ):

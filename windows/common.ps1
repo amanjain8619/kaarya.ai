@@ -8,7 +8,10 @@ $KeyDir    = Join-Path $DataDir 'keys'
 $LogDir    = Join-Path $DataDir 'logs'
 $RunsDir   = Join-Path $LogDir 'runs'
 # A short build folder: the Rust linker fails on paths longer than 260 characters.
-$BuildDir  = Join-Path $env:SystemDrive 'kaarya-build'
+# One per Windows user: two users sharing one would overwrite each other's
+# tested build (and a running one cannot be replaced).
+$BuildUser = ($env:USERNAME -replace '[^A-Za-z0-9]', '_')
+$BuildDir  = Join-Path $env:SystemDrive ('kaarya-build-' + $BuildUser)
 $VenvPy    = Join-Path $Repo '.venv\Scripts\python.exe'
 $BrainExe  = Join-Path $Repo '.venv\Scripts\kaarya.exe'
 $ClientExe = Join-Path $BuildDir 'release\kaarya-windows.exe'
@@ -35,7 +38,9 @@ function Run([string]$cmdline, [string]$workdir = $Repo) {
     Say "> $cmdline" 'DarkGray'
     $bat = Join-Path $env:TEMP ('kaarya-' + [guid]::NewGuid().ToString('N') + '.cmd')
     $body = "@echo off`r`ncd /d `"$workdir`"`r`n$cmdline 2>&1`r`nexit /b %ERRORLEVEL%`r`n"
-    [System.IO.File]::WriteAllText($bat, $body, [System.Text.Encoding]::ASCII)
+    # UTF-8 without a BOM (the console is on code page 65001): a user folder
+    # with letters outside ASCII must not turn into "?".
+    [System.IO.File]::WriteAllText($bat, $body, (New-Object System.Text.UTF8Encoding($false)))
     & cmd.exe /d /c $bat | ForEach-Object {
         Write-Host $_
         Add-Content -Path $script:Log -Value $_ -Encoding UTF8

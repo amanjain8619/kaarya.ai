@@ -339,6 +339,16 @@ _BROWSERS = ("brave", "chrome", "edge", "firefox", "opera", "vivaldi")
 # Focus roles that mean typed keys become text: a one-letter shortcut (k, f)
 # must not be sent there.
 _TEXT_ROLES = {"field", "edit", "combo", "combobox", "search", "text"}
+# Players where Space plays and pauses (anywhere else it types a space).
+_PLAYERS = ("(spotify)", "(vlc)", "(microsoft.media.player)", "(wmplayer)", "(music.ui)")
+
+
+def _is_youtube(front: str | None) -> bool:
+    """YouTube in a browser. Found by review: a Word file "YouTube
+    script.docx" or a Notepad file "youtube notes.txt" got YouTube's
+    one-letter keys (pause gave `press k`)."""
+    where = (front or "").lower()
+    return "youtube" in where and any(b in where for b in _BROWSER_WORDS)
 
 
 # "Click Subscribe", "click on the Apps tab in Settings": the control's name,
@@ -483,6 +493,8 @@ def _windows(low: str, front: str | None, focus_role: str | None, windows: list[
             where = (front or "").lower()
             if not any(w in where for w in lines["front"]):
                 continue  # not that app: the planner works out what is meant
+            if "youtube" in lines["front"] and not _is_youtube(front):
+                continue
             if lines.get("page") and (focus_role or "").lower() in _TEXT_ROLES:
                 return None  # a one-letter key would be typed as text: the model looks first
             keys = lines["firefox"] if "firefox" in lines and "(firefox)" in where else lines["lines"]
@@ -495,6 +507,8 @@ def _windows(low: str, front: str | None, focus_role: str | None, windows: list[
         if isinstance(lines, list):
             if "press alt+f4" in lines and any(own in (front or "").lower() for own in OWN_WINDOW):
                 return None  # never Kaarya's own window
+            if "press alt+f4" in lines and (not front or front.lower().startswith(("program manager", "desktop ("))):
+                return None  # the desktop: Alt+F4 there opens Shut Down Windows
             return Intent("lines", lines=tuple(lines))
         if lines == "snap":
             return Intent("lines", lines=(f'open "snap {m.group(1)}"',))
@@ -510,11 +524,16 @@ def _windows(low: str, front: str | None, focus_role: str | None, windows: list[
                 return Intent("lines", lines=("press ctrl+shift+w",))
             return None
         # YouTube's own keys work only when the page, not a text box, has the keyboard.
-        youtube = "youtube" in (front or "").lower()
+        youtube = _is_youtube(front)
         if youtube and (focus_role or "").lower() in _TEXT_ROLES:
             return None  # the model looks first
         if lines == "media":
-            return Intent("lines", lines=("press k",) if youtube else ("press space",))
+            if youtube:
+                return Intent("lines", lines=("press k",))
+            # Space plays and pauses only in a player; in Word or a chat it types a space.
+            if any(p in (front or "").lower() for p in _PLAYERS) and (focus_role or "").lower() not in _TEXT_ROLES:
+                return Intent("lines", lines=("press space",))
+            return None
         # "Full screen" for a video is the player's own; for any other
         # window people mean as big as it goes. Seen on a real PC: F11 hid
         # the browser's tabs and address bar, and the user had to say

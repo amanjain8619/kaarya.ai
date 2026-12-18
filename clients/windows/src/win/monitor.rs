@@ -31,6 +31,8 @@ static TALK: Mutex<TalkKeys> = Mutex::new(TalkKeys::new());
 static VOICE: AtomicBool = AtomicBool::new(false);
 /// The time of the user's last single Esc, for the watchdog below.
 static LAST_ESC: Mutex<Option<f64>> = Mutex::new(None);
+/// When the user's Esc went down, while it is held (for `hooks::esc_repeat`).
+static ESC_DOWN: Mutex<Option<f64>> = Mutex::new(None);
 static WATCHDOG: AtomicBool = AtomicBool::new(false);
 /// When the session last read the events (milliseconds on this module's clock).
 static DRAINED_MS: AtomicU64 = AtomicU64::new(0);
@@ -44,8 +46,8 @@ fn now_ms() -> u64 {
 /// This thread still sees them. It gives the session a few seconds to read
 /// them and stop the normal way; if the monitor is still alive after that
 /// and the session has read nothing since the keys, it is not answering,
-/// and the client ends here. Nothing is held then that a key press does not
-/// let go: a stuck session is between two commands.
+/// and the client ends here, after letting go of any key or button that is
+/// still down (a `hold control` lasts across commands).
 fn watchdog() {
     if WATCHDOG.swap(true, Ordering::SeqCst) {
         return;
@@ -62,6 +64,9 @@ fn watchdog() {
             let read = DRAINED_MS.load(Ordering::SeqCst) >= pressed;
             if running && !read {
                 eprintln!("stopped: Esc pressed twice (the session was not answering, so the client ended itself)");
+                // Whatever the agent held (`hold control`) is let go first, or
+                // the user's next typing would turn into shortcuts.
+                super::input::let_go_stuck();
                 std::process::exit(3);
             }
             WATCHDOG.store(false, Ordering::SeqCst);
@@ -101,7 +106,17 @@ unsafe extern "system" fn keyboard(code: i32, wparam: WPARAM, lparam: LPARAM) ->
     if code == HC_ACTION as i32 {
         // SAFETY: for HC_ACTION, lparam points to a KBDLLHOOKSTRUCT.
         let k = unsafe { &*(lparam.0 as *const KBDLLHOOKSTRUCT) };
-        let event = hooks::keyboard(wparam.0 as u32, k.vkCode, k.dwExtraInfo, now());
+        let t = now();
+        // Auto-repeat of a held Esc is not a new press (it looked like Esc twice).
+        let repeat = ESC_DOWN
+            .lock()
+            .map(|mut down| hooks::esc_repeat(&mut down, wparam.0 as u32, k.vkCode, k.dwExtraInfo, t))
+            .unwrap_or(false);
+        let event = if repeat {
+            None
+        } else {
+            hooks::keyboard(wparam.0 as u32, k.vkCode, k.dwExtraInfo, t)
+        };
         if let Some(e) = event.as_ref()
             && LAST_ESC
                 .lock()

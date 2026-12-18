@@ -297,6 +297,34 @@ fn records_each(events: &[PlannedEvent], screen: VirtualScreen, layout: &dyn Fn(
         .collect()
 }
 
+/// Key-up and button-up records for every modifier and mouse button that
+/// `down(vk)` says is down: the last thing the client does when it has to
+/// end itself (Esc twice while the session does not answer), so a `hold
+/// control` from before is never left down for the user's next typing.
+pub fn stuck_ups(down: &dyn Fn(u16) -> bool) -> Vec<Record> {
+    let mut out = Vec::new();
+    for vk in MODIFIER_VKS {
+        if down(vk) {
+            // Right Ctrl and Alt and both Windows keys are extended keys.
+            let extended = matches!(vk, 0xA3 | 0xA5 | 0x5B | 0x5C);
+            let flags = KEYEVENTF_KEYUP | if extended { KEYEVENTF_EXTENDEDKEY } else { 0 };
+            out.push(Record::Key { vk, scan: 0, flags });
+        }
+    }
+    // VK_LBUTTON, VK_RBUTTON, VK_MBUTTON and their button-up flags.
+    for (vk, up) in [(0x01u16, 0x0004u32), (0x02, 0x0010), (0x04, 0x0040)] {
+        if down(vk) {
+            out.push(Record::Mouse {
+                dx: 0,
+                dy: 0,
+                data: 0,
+                flags: up,
+            });
+        }
+    }
+    out
+}
+
 /// Key-up and button-up records for what a cut-short prefix left down.
 fn ups_for(prefix: &[Record]) -> Vec<Record> {
     let mut down: Vec<Record> = Vec::new();
@@ -494,6 +522,35 @@ pub fn records_with(
 
 #[cfg(test)]
 mod tests {
+
+    #[test]
+    fn stuck_ups_lets_go_of_what_is_down_and_nothing_else() {
+        assert!(stuck_ups(&|_| false).is_empty());
+        let down = |vk: u16| matches!(vk, 0xA2 | 0xA5 | 0x01);
+        let ups = stuck_ups(&down);
+        assert_eq!(
+            ups,
+            vec![
+                Record::Key {
+                    vk: 0xA2,
+                    scan: 0,
+                    flags: KEYEVENTF_KEYUP
+                },
+                Record::Key {
+                    vk: 0xA5,
+                    scan: 0,
+                    flags: KEYEVENTF_KEYUP | KEYEVENTF_EXTENDEDKEY
+                },
+                Record::Mouse {
+                    dx: 0,
+                    dy: 0,
+                    data: 0,
+                    flags: 0x0004
+                },
+            ]
+        );
+    }
+
     use super::*;
 
     #[test]

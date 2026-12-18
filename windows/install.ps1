@@ -67,12 +67,14 @@ function Find-Msvc {
 
 Refresh-Path
 $need = @()
-if (-not (Find-Python)) { $need += @{ Name = 'Python 3.12'; Id = 'Python.Python.3.12'; Extra = '' } }
-if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) { $need += @{ Name = 'Rust (rustup)'; Id = 'Rustlang.Rustup'; Extra = '' } }
+# The C++ Build Tools go first: Rust's installer expects them and otherwise
+# may offer Visual Studio Community instead.
 if (-not (Find-Msvc)) {
     $need += @{ Name = 'Visual Studio C++ Build Tools (about 6 GB)'; Id = 'Microsoft.VisualStudio.2022.BuildTools';
                 Extra = '--override "--wait --passive --add Microsoft.VisualStudio.Workload.VCTools --includeRecommended"' }
 }
+if (-not (Find-Python)) { $need += @{ Name = 'Python 3.12'; Id = 'Python.Python.3.12'; Extra = '' } }
+if (-not (Get-Command cargo -ErrorAction SilentlyContinue)) { $need += @{ Name = 'Rust (rustup)'; Id = 'Rustlang.Rustup'; Extra = '' } }
 if ($need.Count -gt 0) {
     Say ''
     Say 'These tools are needed to build Kaarya and are not installed yet:' 'Yellow'
@@ -111,6 +113,12 @@ if (-not $ok) { Say "See the log: $script:Log" 'Red'; exit 1 }
 
 # ---------------------------------------------------------------- 3. client
 $env:CARGO_TARGET_DIR = $BuildDir
+# The client needs Rust 1.88 or newer: an older Rust is updated first.
+$rv = (& rustc --version 2>$null) -replace '^rustc (\d+)\.(\d+).*$', '$1.$2'
+if ($rv -match '^\d+\.\d+$' -and [version]$rv -lt [version]'1.88' -and (Get-Command rustup -ErrorAction SilentlyContinue)) {
+    Say "Rust $rv is too old for Kaarya; updating it." 'Cyan'
+    Run 'rustup update stable' | Out-Null
+}
 Say 'Building the Windows client. The first build takes 5-15 minutes.' 'Cyan'
 $ok = (Run 'cargo build --release --locked --manifest-path clients\Cargo.toml -p kaarya-windows --bins') -eq 0
 $ok = $ok -and (Test-Path $ClientExe)

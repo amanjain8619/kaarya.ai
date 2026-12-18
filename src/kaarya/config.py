@@ -272,7 +272,8 @@ class Config:
     # ---- secrets (never stored, read from env at call time) ----
     def api_key(self, vendor: str) -> str | None:
         for name in self.key_envs.get(vendor, []):
-            value = os.environ.get(name)
+            # A key pasted with a space or line break around it fails as a header.
+            value = (os.environ.get(name) or "").strip()
             if value:
                 return value
         return None
